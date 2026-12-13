@@ -124,7 +124,7 @@ Deno.serve(async (req) => {
         const { data: item, error } = await supabase
           .from("plaid_items")
           .select(
-            "id, access_token_encrypted, transactions_cursor, institution_name",
+            "id, access_token_encrypted, transactions_cursor, institution_name, last_synced_at",
           )
           .eq("id", plaidItemId)
           .eq("user_id", user.id)
@@ -138,6 +138,7 @@ Deno.serve(async (req) => {
         const result = await syncPlaidItem(supabase, user.id, item, {
           selectedAccountIds:
             selectedAccountIds.length > 0 ? selectedAccountIds : undefined,
+          replay: body.replay === true,
         });
         return json(req, { ok: true, ...result, itemCount: 1 });
       }
@@ -172,7 +173,7 @@ Deno.serve(async (req) => {
           status: "active",
         })
         .select(
-          "id, access_token_encrypted, transactions_cursor, institution_name",
+          "id, access_token_encrypted, transactions_cursor, institution_name, last_synced_at",
         )
         .single();
       if (error) throw error;

@@ -20,12 +20,17 @@ export function PlaidLinkButton({
   onLinked,
   plaidItemId,
   label,
+  className,
+  existingAccountNames,
 }: {
   disabled?: boolean;
   onLinked: () => Promise<void> | void;
   /** When set, opens Plaid Link in update mode to add/change accounts on this bank. */
   plaidItemId?: string;
   label?: string;
+  className?: string;
+  /** Cards already on this bank. OAuth pickers (Amex) may not keep them checked. */
+  existingAccountNames?: string[];
 }) {
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<"link" | "update">("link");
@@ -42,8 +47,8 @@ export function PlaidLinkButton({
         .filter((id): id is string => Boolean(id));
       try {
         if (mode === "update" && activeItemId) {
-          // Update mode keeps the same Item/access token; sync whatever accounts
-          // are now shared on the Item (including newly selected ones).
+          // Same Item. Do not pass account_ids — a subset would skip updating
+          // cards already linked. Server replays history if a stale card returns.
           await invokeFunction("plaid", {
             action: "sync",
             plaid_item_id: activeItemId,
@@ -95,6 +100,16 @@ export function PlaidLinkButton({
   }, [open, ready, token]);
 
   async function start() {
+    if (plaidItemId && existingAccountNames && existingAccountNames.length > 0) {
+      const names = existingAccountNames.join(", ");
+      if (
+        !window.confirm(
+          `The bank may ask you to pick cards again. Keep these selected or they will stop updating:\n\n${names}`,
+        )
+      ) {
+        return;
+      }
+    }
     setBusy(true);
     setError("");
     try {
@@ -135,7 +150,10 @@ export function PlaidLinkButton({
         type="button"
         disabled={disabled || busy}
         onClick={() => void start()}
-        className="inline-flex h-11 shrink-0 items-center gap-2 rounded-2xl border border-border px-4 text-sm active:bg-surface-2 disabled:opacity-50"
+        className={
+          className ??
+          "inline-flex h-11 shrink-0 items-center gap-2 rounded-2xl border border-border px-4 text-sm active:bg-surface-2 disabled:opacity-50"
+        }
       >
         {isUpdate ? <Plus size={16} /> : <Landmark size={16} />}
         {buttonLabel}

@@ -20,6 +20,10 @@ import {
   type HistoryRange,
 } from "@/lib/finance";
 import { formatRelativeTimestamp } from "@/lib/dates";
+import {
+  accountLastObservedAt,
+  droppedPlaidAccounts,
+} from "@/lib/plaid/stale";
 import { useFinance } from "@/lib/store";
 import { transactionsHref } from "@/lib/transactions-href";
 
@@ -49,6 +53,14 @@ export default function AccountsPage() {
   const activePlaidItems = useMemo(
     () => state.plaidItems.filter((item) => item.status !== "revoked"),
     [state.plaidItems],
+  );
+  const droppedAccounts = useMemo(
+    () => droppedPlaidAccounts(state),
+    [state],
+  );
+  const droppedIds = useMemo(
+    () => new Set(droppedAccounts.map((account) => account.id)),
+    [droppedAccounts],
   );
 
   const historyPoints = useMemo(() => {
@@ -119,6 +131,23 @@ export default function AccountsPage() {
         </div>
       </header>
 
+      {droppedAccounts.length > 0 ? (
+        <div className="rounded-2xl border border-expense/30 bg-expense/5 px-4 py-3 text-sm">
+          <p className="font-medium text-expense">
+            {droppedAccounts.length === 1
+              ? `${droppedAccounts[0].name} is not updating`
+              : `${droppedAccounts.length} linked cards are not updating`}
+          </p>
+          <p className="mt-1 text-muted">
+            The bank connection is still syncing, but{" "}
+            {droppedAccounts.length === 1 ? "this card" : "these cards"} dropped
+            off it. Reconnect and re-select{" "}
+            {droppedAccounts.length === 1 ? "it" : "them"} so missed
+            transactions can catch up.
+          </p>
+        </div>
+      ) : null}
+
       {state.accounts.length > 0 ? (
         <section
           id="history"
@@ -173,19 +202,32 @@ export default function AccountsPage() {
       <div className="grid gap-3 sm:grid-cols-2">
         {state.accounts.map((account) => {
           const balance = accountBalance(account, state.transactions);
-          const relative = formatRelativeTimestamp(account.lastSyncedAt);
+          const dropped = droppedIds.has(account.id);
+          const observed = accountLastObservedAt(
+            account,
+            state.accountBalances,
+          );
+          const relative = formatRelativeTimestamp(
+            dropped ? observed : account.lastSyncedAt,
+          );
           const syncedLabel =
             account.source === "plaid"
               ? syncing
                 ? "Syncing…"
-                : relative
-                  ? `Synced ${relative}`
-                  : "Not synced yet"
+                : dropped
+                  ? relative
+                    ? `Not updating · last data ${relative}`
+                    : "Not updating"
+                  : relative
+                    ? `Synced ${relative}`
+                    : "Not synced yet"
               : null;
           return (
             <div
               key={account.id}
-              className="group relative rounded-2xl border border-border bg-surface active:scale-[0.99] hover:border-accent/40"
+              className={`group relative rounded-2xl border bg-surface active:scale-[0.99] hover:border-accent/40 ${
+                dropped ? "border-expense/40" : "border-border"
+              }`}
             >
               <Link
                 href={transactionsHref({ account: account.id })}
@@ -211,9 +253,33 @@ export default function AccountsPage() {
                   {formatAccountBalance(account.type, balance)}
                 </p>
                 {syncedLabel ? (
-                  <p className="mt-2 text-xs text-muted">{syncedLabel}</p>
+                  <p
+                    className={`mt-2 text-xs ${
+                      dropped ? "text-expense" : "text-muted"
+                    }`}
+                  >
+                    {syncedLabel}
+                  </p>
                 ) : null}
               </Link>
+              {dropped && account.plaidItemId ? (
+                <div className="space-y-2 px-3.5 pb-3.5 sm:px-5 sm:pb-5">
+                  <p className="text-xs text-muted">
+                    This card dropped off the{" "}
+                    {account.institutionName || "bank"} connection. Reconnect
+                    and select it again to pull the missing transactions.
+                  </p>
+                  <PlaidLinkButton
+                    plaidItemId={account.plaidItemId}
+                    label="Reconnect"
+                    disabled={syncing}
+                    existingAccountNames={state.accounts
+                      .filter((row) => row.plaidItemId === account.plaidItemId)
+                      .map((row) => row.name)}
+                    onLinked={() => refresh()}
+                  />
+                </div>
+              ) : null}
               <button
                 type="button"
                 aria-label={`Edit ${account.name}`}
@@ -242,13 +308,17 @@ export default function AccountsPage() {
             <h3 className="text-sm font-medium">Linked banks</h3>
             <p className="text-xs text-muted">
               Use Add accounts for a new card at a bank you already linked.
-              Remove a bank to free a Plaid connection; accounts and history
-              stay in Ledger as manual.
+              Keep existing cards selected in the bank picker — Amex and other
+              OAuth banks will not always pre-check them. Remove a bank to free
+              a Plaid connection; accounts and history stay in Ledger as manual.
             </p>
           </div>
           <ul className="space-y-2">
             {activePlaidItems.map((item) => {
               const busy = removingItemId === item.id || syncing;
+              const droppedOnItem = droppedAccounts.filter(
+                (account) => account.plaidItemId === item.id,
+              );
               return (
                 <li
                   key={item.id}
@@ -258,8 +328,18 @@ export default function AccountsPage() {
                     <p className="truncate text-sm font-medium">
                       {item.institutionName || "Linked bank"}
                     </p>
-                    <p className="text-xs text-muted">
-                      {item.status === "error" ? "Needs attention" : "Connected"}
+                    <p
+                      className={`text-xs ${
+                        droppedOnItem.length > 0 || item.status === "error"
+                          ? "text-expense"
+                          : "text-muted"
+                      }`}
+                    >
+                      {droppedOnItem.length > 0
+                        ? `${droppedOnItem.length === 1 ? droppedOnItem[0].name : `${droppedOnItem.length} cards`} not updating`
+                        : item.status === "error"
+                          ? "Needs attention"
+                          : "Connected"}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -267,6 +347,9 @@ export default function AccountsPage() {
                       plaidItemId={item.id}
                       label="Add accounts"
                       disabled={busy}
+                      existingAccountNames={state.accounts
+                        .filter((account) => account.plaidItemId === item.id)
+                        .map((account) => account.name)}
                       onLinked={() => refresh()}
                     />
                     <button
