@@ -1,13 +1,8 @@
-import type {
-  Account,
-  AccountBalance,
-  FinanceState,
-  PlaidItem,
-} from "../types";
+import type { Account, FinanceState, PlaidItem } from "../types";
 
 export const PLAID_STALE_AFTER_MS = 12 * 60 * 60 * 1000;
 
-/** An account dropped off its Item if its last real snapshot is this far behind the Item sync. */
+/** An account dropped off its Item if its last_synced_at lags the Item by this much. */
 export const PLAID_ACCOUNT_DROPPED_AFTER_MS = 6 * 60 * 60 * 1000;
 
 export function isTimestampStale(
@@ -20,40 +15,24 @@ export function isTimestampStale(
   return Date.now() - then > maxAgeMs;
 }
 
-export function latestBalanceAsOf(
-  balances: AccountBalance[],
-  accountId: string,
-): string | null {
-  let latest: string | null = null;
-  for (const row of balances) {
-    if (row.accountId !== accountId || !row.asOf) continue;
-    if (!latest || row.asOf > latest) latest = row.asOf;
-  }
-  return latest;
-}
-
-/** Last time Plaid actually returned this account (snapshot), not the Item-wide stamp. */
-export function accountLastObservedAt(
-  account: Account,
-  balances: AccountBalance[],
-): string | null {
-  return latestBalanceAsOf(balances, account.id) ?? account.lastSyncedAt;
-}
-
+/**
+ * last_synced_at is the connection signal: the Edge Function only stamps it when
+ * /accounts/get returned this card, and rewinds it when the card is missing.
+ * Do not use account_balances.as_of — the client can truncate that table.
+ */
 export function isPlaidAccountDropped(
   account: Account,
   item: PlaidItem | undefined,
-  lastObservedAt: string | null,
 ): boolean {
   if (account.source !== "plaid" || !account.plaidItemId) return false;
   if (!item || item.status === "revoked") return false;
   if (!item.lastSyncedAt) return false;
   const itemSynced = Date.parse(item.lastSyncedAt);
   if (!Number.isFinite(itemSynced)) return false;
-  if (!lastObservedAt) return true;
-  const observed = Date.parse(lastObservedAt);
-  if (!Number.isFinite(observed)) return true;
-  return itemSynced - observed > PLAID_ACCOUNT_DROPPED_AFTER_MS;
+  if (!account.lastSyncedAt) return true;
+  const synced = Date.parse(account.lastSyncedAt);
+  if (!Number.isFinite(synced)) return true;
+  return itemSynced - synced > PLAID_ACCOUNT_DROPPED_AFTER_MS;
 }
 
 export function droppedPlaidAccounts(state: FinanceState): Account[] {
@@ -62,7 +41,6 @@ export function droppedPlaidAccounts(state: FinanceState): Account[] {
     isPlaidAccountDropped(
       account,
       account.plaidItemId ? items.get(account.plaidItemId) : undefined,
-      accountLastObservedAt(account, state.accountBalances),
     ),
   );
 }

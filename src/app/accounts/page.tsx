@@ -20,10 +20,7 @@ import {
   type HistoryRange,
 } from "@/lib/finance";
 import { formatRelativeTimestamp } from "@/lib/dates";
-import {
-  accountLastObservedAt,
-  droppedPlaidAccounts,
-} from "@/lib/plaid/stale";
+import { droppedPlaidAccounts } from "@/lib/plaid/stale";
 import { useFinance } from "@/lib/store";
 import { transactionsHref } from "@/lib/transactions-href";
 
@@ -203,13 +200,7 @@ export default function AccountsPage() {
         {state.accounts.map((account) => {
           const balance = accountBalance(account, state.transactions);
           const dropped = droppedIds.has(account.id);
-          const observed = accountLastObservedAt(
-            account,
-            state.accountBalances,
-          );
-          const relative = formatRelativeTimestamp(
-            dropped ? observed : account.lastSyncedAt,
-          );
+          const relative = formatRelativeTimestamp(account.lastSyncedAt);
           const syncedLabel =
             account.source === "plaid"
               ? syncing

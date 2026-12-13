@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { normalizeAccount, normalizeState } from "../normalize";
 import type { Account, AccountBalance, PlaidItem } from "../types";
 import {
-  accountLastObservedAt,
   droppedPlaidAccounts,
   isPlaidAccountDropped,
   plaidAccountsNeedSync,
@@ -49,7 +48,7 @@ const gold = account({
   startingBalance: 0,
   source: "plaid",
   plaidItemId: "item-amex",
-  lastSyncedAt: recent,
+  lastSyncedAt: twoWeeksAgo,
   currentBalance: -736.52,
 });
 
@@ -65,23 +64,27 @@ const hilton = account({
 });
 
 {
-  const goldObserved = accountLastObservedAt(gold, [snap("gold", twoWeeksAgo)]);
-  assert.equal(goldObserved, twoWeeksAgo);
   assert.equal(
-    isPlaidAccountDropped(gold, amexItem, goldObserved),
+    isPlaidAccountDropped(gold, amexItem),
     true,
-    "Gold stopped appearing in /accounts/get while the Item kept syncing",
+    "Gold last_synced_at was rewound after it left /accounts/get",
   );
 }
 
 {
-  const hiltonObserved = accountLastObservedAt(hilton, [
-    snap("hilton", recent),
-  ]);
   assert.equal(
-    isPlaidAccountDropped(hilton, amexItem, hiltonObserved),
+    isPlaidAccountDropped(hilton, amexItem),
     false,
     "sibling Amex card still updating is not dropped",
+  );
+}
+
+{
+  const reconnected = { ...gold, lastSyncedAt: recent };
+  assert.equal(
+    isPlaidAccountDropped(reconnected, amexItem),
+    false,
+    "a card whose last_synced_at matches the Item is connected, even if snapshot history is truncated",
   );
 }
 
@@ -127,7 +130,7 @@ const hilton = account({
     type: "cash",
     startingBalance: 20,
   });
-  assert.equal(isPlaidAccountDropped(manual, undefined, null), false);
+  assert.equal(isPlaidAccountDropped(manual, undefined), false);
 }
 
 {
