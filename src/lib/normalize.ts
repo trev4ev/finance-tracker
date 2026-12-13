@@ -21,6 +21,7 @@ const ACCOUNT_DEFAULTS = {
   institutionName: null as string | null,
   mask: null as string | null,
   lastSyncedAt: null as string | null,
+  inLastPlaidSync: true,
 };
 
 const TRANSACTION_DEFAULTS = {

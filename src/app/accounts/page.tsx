@@ -136,9 +136,10 @@ export default function AccountsPage() {
               : `${droppedAccounts.length} linked cards are not updating`}
           </p>
           <p className="mt-1 text-muted">
-            The bank connection is still syncing, but{" "}
-            {droppedAccounts.length === 1 ? "this card" : "these cards"} dropped
-            off it. Reconnect and re-select{" "}
+            The bank connection is still syncing, but Plaid did not return{" "}
+            {droppedAccounts.length === 1 ? "this card" : "these cards"} on the
+            last account list. That is not about missing charges — reconnect
+            and re-select{" "}
             {droppedAccounts.length === 1 ? "it" : "them"} so missed
             transactions can catch up.
           </p>

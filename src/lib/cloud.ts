@@ -208,6 +208,7 @@ export function accountToRow(account: Account, userId: string) {
     institution_name: account.institutionName,
     mask: account.mask,
     last_synced_at: account.lastSyncedAt,
+    in_last_plaid_sync: account.inLastPlaidSync,
   };
 }
 
@@ -311,6 +312,7 @@ function accountFromRow(row: Record<string, unknown>): Account {
     institutionName: (row.institution_name as string | null) ?? null,
     mask: (row.mask as string | null) ?? null,
     lastSyncedAt: (row.last_synced_at as string | null) ?? null,
+    inLastPlaidSync: row.in_last_plaid_sync !== false,
   };
 }
 

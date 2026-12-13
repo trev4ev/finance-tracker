@@ -49,6 +49,7 @@ const gold = account({
   source: "plaid",
   plaidItemId: "item-amex",
   lastSyncedAt: twoWeeksAgo,
+  inLastPlaidSync: false,
   currentBalance: -736.52,
 });
 
@@ -60,6 +61,7 @@ const hilton = account({
   source: "plaid",
   plaidItemId: "item-amex",
   lastSyncedAt: recent,
+  inLastPlaidSync: true,
   currentBalance: -850.69,
 });
 
@@ -67,7 +69,7 @@ const hilton = account({
   assert.equal(
     isPlaidAccountDropped(gold, amexItem),
     true,
-    "Gold last_synced_at was rewound after it left /accounts/get",
+    "Gold omitted from the last /accounts/get is dropped",
   );
 }
 
@@ -75,16 +77,25 @@ const hilton = account({
   assert.equal(
     isPlaidAccountDropped(hilton, amexItem),
     false,
-    "sibling Amex card still updating is not dropped",
+    "sibling Amex card still returned by Plaid is not dropped",
   );
 }
 
 {
-  const reconnected = { ...gold, lastSyncedAt: recent };
+  const quiet = account({
+    id: "freedom",
+    name: "Chase Freedom",
+    type: "credit",
+    startingBalance: 0,
+    source: "plaid",
+    plaidItemId: "item-amex",
+    lastSyncedAt: twoWeeksAgo,
+    inLastPlaidSync: true,
+  });
   assert.equal(
-    isPlaidAccountDropped(reconnected, amexItem),
+    isPlaidAccountDropped(quiet, amexItem),
     false,
-    "a card whose last_synced_at matches the Item is connected, even if snapshot history is truncated",
+    "a quiet card still returned by /accounts/get is connected",
   );
 }
 

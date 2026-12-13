@@ -501,7 +501,7 @@ async function returnedAccountsNeedHistoryReplay(
   return false;
 }
 
-/** Don't leave a dropped card looking freshly synced because its sibling Item still updates. */
+/** Cards Plaid omitted from this /accounts/get are disconnected, even with no new charges. */
 async function rewindMissingAccountSyncTimes(
   supabase: SupabaseClient,
   userId: string,
@@ -529,12 +529,17 @@ async function rewindMissingAccountSyncTimes(
   );
   for (const row of missing) {
     const observed = latest.get(row.id as string);
-    if (!observed) continue;
     const current = row.last_synced_at as string | null;
-    if (current && Date.parse(current) <= Date.parse(observed)) continue;
+    const patch: Record<string, unknown> = { in_last_plaid_sync: false };
+    if (
+      observed &&
+      (!current || Date.parse(current) > Date.parse(observed))
+    ) {
+      patch.last_synced_at = observed;
+    }
     const { error: updateError } = await supabase
       .from("accounts")
-      .update({ last_synced_at: observed })
+      .update(patch)
       .eq("id", row.id)
       .eq("user_id", userId);
     if (updateError) throw updateError;
@@ -664,6 +669,7 @@ async function upsertPlaidAccounts(
       official_name: officialName,
       institution_name: institutionName,
       last_synced_at: asOf,
+      in_last_plaid_sync: true,
     };
 
     const byPlaidId = existingByPlaidId.get(plaidAccount.account_id);
