@@ -21,6 +21,7 @@ export function PlaidLinkButton({
   plaidItemId,
   label,
   className,
+  existingAccountNames,
 }: {
   disabled?: boolean;
   onLinked: () => Promise<void> | void;
@@ -28,6 +29,8 @@ export function PlaidLinkButton({
   plaidItemId?: string;
   label?: string;
   className?: string;
+  /** Cards already on this bank. OAuth pickers (Amex) may not keep them checked. */
+  existingAccountNames?: string[];
 }) {
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<"link" | "update">("link");
@@ -44,12 +47,11 @@ export function PlaidLinkButton({
         .filter((id): id is string => Boolean(id));
       try {
         if (mode === "update" && activeItemId) {
-          // Update mode keeps the same Item/access token; replay history so a
-          // re-selected card (Amex often drops one) can catch up.
+          // Same Item. Do not pass account_ids — a subset would skip updating
+          // cards already linked. Server replays history if a stale card returns.
           await invokeFunction("plaid", {
             action: "sync",
             plaid_item_id: activeItemId,
-            replay: true,
           });
         } else {
           if (!publicToken) {
@@ -98,6 +100,16 @@ export function PlaidLinkButton({
   }, [open, ready, token]);
 
   async function start() {
+    if (plaidItemId && existingAccountNames && existingAccountNames.length > 0) {
+      const names = existingAccountNames.join(", ");
+      if (
+        !window.confirm(
+          `The bank may ask you to pick cards again. Keep these selected or they will stop updating:\n\n${names}`,
+        )
+      ) {
+        return;
+      }
+    }
     setBusy(true);
     setError("");
     try {

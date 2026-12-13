@@ -160,12 +160,6 @@ export async function syncPlaidItem(
 
   const allPlaidAccounts = accountsResponse.accounts;
   const selected = options?.selectedAccountIds?.filter(Boolean);
-  const plaidAccounts =
-    selected && selected.length > 0
-      ? allPlaidAccounts.filter((account) =>
-          selected.includes(account.account_id),
-        )
-      : allPlaidAccounts;
   const returnedPlaidAccountIds = new Set(
     allPlaidAccounts.map((account) => account.account_id),
   );
@@ -221,9 +215,10 @@ export async function syncPlaidItem(
     supabase,
     userId,
     itemRow.id,
-    plaidAccounts,
+    allPlaidAccounts,
     asOf,
     itemRow.institution_name ?? null,
+    selected && selected.length > 0 ? selected : undefined,
   );
 
   let cursor = replayHistory
@@ -285,15 +280,12 @@ export async function syncPlaidItem(
     const removedIds = data.removed
       .map((item) => item.transaction_id)
       .filter(Boolean) as string[];
-    for (const ids of chunk(removedIds, WRITE_CHUNK)) {
-      const { error } = await supabase
-        .from("transactions")
-        .delete()
-        .eq("user_id", userId)
-        .in("plaid_transaction_id", ids);
-      if (error) throw error;
-    }
-    removed += removedIds.length;
+    removed += await deleteRemovedPlaidTransactions(
+      supabase,
+      userId,
+      removedIds,
+      returnedLocalAccountIds(accountByPlaidId, returnedPlaidAccountIds),
+    );
 
     if (data.has_more && !paginating) {
       windowStartCursor = requestCursor;
@@ -549,6 +541,50 @@ async function rewindMissingAccountSyncTimes(
   }
 }
 
+function returnedLocalAccountIds(
+  accountByPlaidId: Map<string, string>,
+  returnedPlaidAccountIds: Set<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const plaidId of returnedPlaidAccountIds) {
+    const localId = accountByPlaidId.get(plaidId);
+    if (localId) ids.add(localId);
+  }
+  return ids;
+}
+
+/** Keep ledger rows for cards that dropped off the Item this sync. */
+async function deleteRemovedPlaidTransactions(
+  supabase: SupabaseClient,
+  userId: string,
+  removedPlaidTxIds: string[],
+  returnedLocalIds: Set<string>,
+): Promise<number> {
+  if (removedPlaidTxIds.length === 0) return 0;
+  let deleted = 0;
+  for (const ids of chunk(removedPlaidTxIds, WRITE_CHUNK)) {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("account_id, plaid_transaction_id")
+      .eq("user_id", userId)
+      .in("plaid_transaction_id", ids);
+    if (error) throw error;
+    const toDelete = (data ?? [])
+      .filter((row) => returnedLocalIds.has(row.account_id as string))
+      .map((row) => row.plaid_transaction_id as string)
+      .filter(Boolean);
+    if (toDelete.length === 0) continue;
+    const { error: deleteError } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("user_id", userId)
+      .in("plaid_transaction_id", toDelete);
+    if (deleteError) throw deleteError;
+    deleted += toDelete.length;
+  }
+  return deleted;
+}
+
 async function upsertPlaidAccounts(
   supabase: SupabaseClient,
   userId: string,
@@ -556,6 +592,7 @@ async function upsertPlaidAccounts(
   plaidAccounts: PlaidAccount[],
   asOf: string,
   institutionName: string | null,
+  insertOnlyPlaidIds?: string[],
 ): Promise<Map<string, string>> {
   // Load all linked accounts for the user so reconnecting the same bank can
   // rematch by mask/type instead of inserting duplicates under a new Item.
@@ -674,7 +711,11 @@ async function upsertPlaidAccounts(
         source: "plaid",
         as_of: asOf,
       });
-    } else {
+    } else if (
+      !insertOnlyPlaidIds ||
+      insertOnlyPlaidIds.length === 0 ||
+      insertOnlyPlaidIds.includes(plaidAccount.account_id)
+    ) {
       toInsert.push({
         user_id: userId,
         starting_balance: 0,

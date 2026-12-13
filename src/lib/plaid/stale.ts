@@ -86,3 +86,13 @@ export function plaidAccountsNeedSync(state: FinanceState): boolean {
     return isTimestampStale(account.lastSyncedAt);
   });
 }
+
+/** Plaid may emit `removed` for a card that left the Item. Keep that ledger history. */
+export function plaidRemovedIdsToDelete(
+  rows: { plaidTransactionId: string; accountId: string }[],
+  returnedLocalAccountIds: Set<string>,
+): string[] {
+  return rows
+    .filter((row) => returnedLocalAccountIds.has(row.accountId))
+    .map((row) => row.plaidTransactionId);
+}

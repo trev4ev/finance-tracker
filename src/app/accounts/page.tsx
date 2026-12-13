@@ -273,6 +273,9 @@ export default function AccountsPage() {
                     plaidItemId={account.plaidItemId}
                     label="Reconnect"
                     disabled={syncing}
+                    existingAccountNames={state.accounts
+                      .filter((row) => row.plaidItemId === account.plaidItemId)
+                      .map((row) => row.name)}
                     onLinked={() => refresh()}
                   />
                 </div>
@@ -305,8 +308,9 @@ export default function AccountsPage() {
             <h3 className="text-sm font-medium">Linked banks</h3>
             <p className="text-xs text-muted">
               Use Add accounts for a new card at a bank you already linked.
-              Remove a bank to free a Plaid connection; accounts and history
-              stay in Ledger as manual.
+              Keep existing cards selected in the bank picker — Amex and other
+              OAuth banks will not always pre-check them. Remove a bank to free
+              a Plaid connection; accounts and history stay in Ledger as manual.
             </p>
           </div>
           <ul className="space-y-2">
@@ -343,6 +347,9 @@ export default function AccountsPage() {
                       plaidItemId={item.id}
                       label="Add accounts"
                       disabled={busy}
+                      existingAccountNames={state.accounts
+                        .filter((account) => account.plaidItemId === item.id)
+                        .map((account) => account.name)}
                       onLinked={() => refresh()}
                     />
                     <button

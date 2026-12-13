@@ -6,6 +6,7 @@ import {
   droppedPlaidAccounts,
   isPlaidAccountDropped,
   plaidAccountsNeedSync,
+  plaidRemovedIdsToDelete,
 } from "./stale";
 
 function account(
@@ -127,6 +128,18 @@ const hilton = account({
     startingBalance: 20,
   });
   assert.equal(isPlaidAccountDropped(manual, undefined, null), false);
+}
+
+{
+  const returned = new Set(["hilton"]);
+  const ids = plaidRemovedIdsToDelete(
+    [
+      { plaidTransactionId: "gold-tx", accountId: "gold" },
+      { plaidTransactionId: "hilton-tx", accountId: "hilton" },
+    ],
+    returned,
+  );
+  assert.deepEqual(ids, ["hilton-tx"]);
 }
 
 console.log("plaid/stale.test.ts passed");
