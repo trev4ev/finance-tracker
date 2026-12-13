@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { decryptSecret } from "./crypto.ts";
 import { sameMoney } from "./money.ts";
-import { plaidRequest } from "./plaid-api.ts";
+import { isPlaidErrorCode, plaidRequest } from "./plaid-api.ts";
 import {
   colorForCategory,
   mapPlaidAccountType,
@@ -49,6 +49,7 @@ type ItemRow = {
   access_token_encrypted: string;
   transactions_cursor: string | null;
   institution_name?: string | null;
+  last_synced_at?: string | null;
 };
 
 type AccountRow = {
@@ -59,6 +60,7 @@ type AccountRow = {
   type: string;
   institution_name: string | null;
   official_name: string | null;
+  last_synced_at: string | null;
   created_at: string;
 };
 
@@ -119,6 +121,8 @@ type TransactionWrite = {
 
 const WRITE_CHUNK = 100;
 const PLAID_SYNC_PAGE = 500;
+const PLAID_ACCOUNT_DROPPED_AFTER_MS = 6 * 60 * 60 * 1000;
+const PLAID_REFRESH_WAIT_MS = 8_000;
 
 function num(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined) return null;
@@ -144,7 +148,7 @@ export async function syncPlaidItem(
   supabase: SupabaseClient,
   userId: string,
   itemRow: ItemRow,
-  options?: { selectedAccountIds?: string[] },
+  options?: { selectedAccountIds?: string[]; replay?: boolean },
 ): Promise<{ added: number; modified: number; removed: number }> {
   const accessToken = await decryptSecret(itemRow.access_token_encrypted);
   const asOf = new Date().toISOString();
@@ -154,13 +158,39 @@ export async function syncPlaidItem(
     { access_token: accessToken },
   );
 
+  const allPlaidAccounts = accountsResponse.accounts;
   const selected = options?.selectedAccountIds?.filter(Boolean);
   const plaidAccounts =
     selected && selected.length > 0
-      ? accountsResponse.accounts.filter((account) =>
+      ? allPlaidAccounts.filter((account) =>
           selected.includes(account.account_id),
         )
-      : accountsResponse.accounts;
+      : allPlaidAccounts;
+  const returnedPlaidAccountIds = new Set(
+    allPlaidAccounts.map((account) => account.account_id),
+  );
+
+  const replayHistory =
+    Boolean(options?.replay) ||
+    (await returnedAccountsNeedHistoryReplay(
+      supabase,
+      userId,
+      itemRow,
+      allPlaidAccounts,
+    ));
+
+  if (replayHistory) {
+    try {
+      await plaidRequest("/transactions/refresh", {
+        access_token: accessToken,
+      });
+      await new Promise((resolve) =>
+        setTimeout(resolve, PLAID_REFRESH_WAIT_MS),
+      );
+    } catch {
+      // Refresh is optional and rate-limited; still replay stored history.
+    }
+  }
 
   const { data: categories, error: categoriesError } = await supabase
     .from("categories")
@@ -196,25 +226,50 @@ export async function syncPlaidItem(
     itemRow.institution_name ?? null,
   );
 
-  let cursor = itemRow.transactions_cursor ?? undefined;
+  let cursor = replayHistory
+    ? undefined
+    : (itemRow.transactions_cursor ?? undefined);
   let added = 0;
   let modified = 0;
   let removed = 0;
   let hasMore = true;
+  let windowStartCursor = cursor;
+  let paginating = false;
+  let mutationRetries = 0;
 
   while (hasMore) {
-    const data = await plaidRequest<{
+    const requestCursor = cursor;
+    let data: {
       added: PlaidTransaction[];
       modified: PlaidTransaction[];
       removed: { transaction_id?: string }[];
       next_cursor: string;
       has_more: boolean;
-    }>("/transactions/sync", {
-      access_token: accessToken,
-      cursor,
-      count: PLAID_SYNC_PAGE,
-      options: { include_personal_finance_category: true },
-    });
+    };
+    try {
+      const syncBody: Record<string, unknown> = {
+        access_token: accessToken,
+        count: PLAID_SYNC_PAGE,
+        options: { include_personal_finance_category: true },
+      };
+      if (requestCursor !== undefined) syncBody.cursor = requestCursor;
+      data = await plaidRequest<typeof data>("/transactions/sync", syncBody);
+    } catch (error) {
+      if (
+        isPlaidErrorCode(
+          error,
+          "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+        ) &&
+        mutationRetries < 3
+      ) {
+        mutationRetries += 1;
+        cursor = paginating ? windowStartCursor : requestCursor;
+        paginating = false;
+        hasMore = true;
+        continue;
+      }
+      throw error;
+    }
 
     await applyPlaidTransactions(
       supabase,
@@ -240,6 +295,11 @@ export async function syncPlaidItem(
     }
     removed += removedIds.length;
 
+    if (data.has_more && !paginating) {
+      windowStartCursor = requestCursor;
+      paginating = true;
+    }
+    if (!data.has_more) paginating = false;
     hasMore = data.has_more;
     cursor = data.next_cursor;
   }
@@ -256,12 +316,12 @@ export async function syncPlaidItem(
     .eq("user_id", userId);
   if (itemError) throw itemError;
 
-  const { error: accountSyncError } = await supabase
-    .from("accounts")
-    .update({ last_synced_at: asOf })
-    .eq("plaid_item_id", itemRow.id)
-    .eq("user_id", userId);
-  if (accountSyncError) throw accountSyncError;
+  await rewindMissingAccountSyncTimes(
+    supabase,
+    userId,
+    itemRow.id,
+    returnedPlaidAccountIds,
+  );
 
   return { added, modified, removed };
 }
@@ -273,7 +333,7 @@ export async function syncAllPlaidItems(
   const { data: items, error } = await supabase
     .from("plaid_items")
     .select(
-      "id, access_token_encrypted, transactions_cursor, institution_name",
+      "id, access_token_encrypted, transactions_cursor, institution_name, last_synced_at",
     )
     .eq("user_id", userId)
     .neq("status", "revoked");
@@ -345,6 +405,150 @@ async function ensureCategories(
   categories.splice(0, categories.length, ...((data ?? []) as CategoryRow[]));
 }
 
+async function latestSnapshotByAccount(
+  supabase: SupabaseClient,
+  userId: string,
+  accountIds: string[],
+): Promise<Map<string, string>> {
+  const latest = new Map<string, string>();
+  if (accountIds.length === 0) return latest;
+  for (const ids of chunk(accountIds, WRITE_CHUNK)) {
+    const { data, error } = await supabase
+      .from("account_balances")
+      .select("account_id, as_of")
+      .eq("user_id", userId)
+      .in("account_id", ids)
+      .order("as_of", { ascending: false });
+    if (error) throw error;
+    for (const row of data ?? []) {
+      const id = row.account_id as string;
+      if (!latest.has(id)) latest.set(id, row.as_of as string);
+    }
+  }
+  return latest;
+}
+
+/** Replay /transactions/sync from the start when a previously linked card is back on the Item. */
+async function returnedAccountsNeedHistoryReplay(
+  supabase: SupabaseClient,
+  userId: string,
+  itemRow: ItemRow,
+  plaidAccounts: PlaidAccount[],
+): Promise<boolean> {
+  if (!itemRow.last_synced_at || plaidAccounts.length === 0) return false;
+  const itemSynced = Date.parse(itemRow.last_synced_at);
+  if (!Number.isFinite(itemSynced)) return false;
+
+  const { data: existingRows, error } = await supabase
+    .from("accounts")
+    .select(
+      "id, plaid_account_id, plaid_item_id, mask, type, official_name, institution_name",
+    )
+    .eq("user_id", userId)
+    .eq("source", "plaid");
+  if (error) throw error;
+  const rows = ((existingRows ?? []) as Pick<
+    AccountRow,
+    | "id"
+    | "plaid_account_id"
+    | "plaid_item_id"
+    | "mask"
+    | "type"
+    | "official_name"
+    | "institution_name"
+  >[]).filter(
+    (row) =>
+      row.plaid_item_id === itemRow.id ||
+      Boolean(
+        itemRow.institution_name &&
+          row.institution_name === itemRow.institution_name,
+      ),
+  );
+
+  const byPlaidId = new Map<string, string>();
+  const byFingerprint = new Map<string, string>();
+  for (const row of rows) {
+    if (row.plaid_account_id) byPlaidId.set(row.plaid_account_id, row.id);
+    const fingerprint = accountFingerprint(
+      row.type,
+      row.mask,
+      row.official_name,
+    );
+    if (fingerprint && !byFingerprint.has(fingerprint)) {
+      byFingerprint.set(fingerprint, row.id);
+    }
+  }
+
+  const matchedIds = new Set<string>();
+  for (const plaidAccount of plaidAccounts) {
+    const type = mapPlaidAccountType(plaidAccount.type, plaidAccount.subtype);
+    const officialName =
+      plaidAccount.official_name ?? plaidAccount.name ?? null;
+    const fingerprint = accountFingerprint(
+      type,
+      plaidAccount.mask,
+      officialName,
+    );
+    const id =
+      byPlaidId.get(plaidAccount.account_id) ??
+      (fingerprint ? byFingerprint.get(fingerprint) : undefined);
+    if (id) matchedIds.add(id);
+  }
+  if (matchedIds.size === 0) return false;
+
+  const latest = await latestSnapshotByAccount(supabase, userId, [
+    ...matchedIds,
+  ]);
+  for (const id of matchedIds) {
+    const observed = latest.get(id);
+    if (!observed) continue;
+    const observedMs = Date.parse(observed);
+    if (!Number.isFinite(observedMs)) continue;
+    if (itemSynced - observedMs > PLAID_ACCOUNT_DROPPED_AFTER_MS) return true;
+  }
+  return false;
+}
+
+/** Don't leave a dropped card looking freshly synced because its sibling Item still updates. */
+async function rewindMissingAccountSyncTimes(
+  supabase: SupabaseClient,
+  userId: string,
+  itemId: string,
+  returnedPlaidAccountIds: Set<string>,
+) {
+  const { data: rows, error } = await supabase
+    .from("accounts")
+    .select("id, plaid_account_id, last_synced_at")
+    .eq("user_id", userId)
+    .eq("plaid_item_id", itemId)
+    .eq("source", "plaid");
+  if (error) throw error;
+
+  const missing = (rows ?? []).filter((row) => {
+    const plaidAccountId = row.plaid_account_id as string | null;
+    return plaidAccountId && !returnedPlaidAccountIds.has(plaidAccountId);
+  });
+  if (missing.length === 0) return;
+
+  const latest = await latestSnapshotByAccount(
+    supabase,
+    userId,
+    missing.map((row) => row.id as string),
+  );
+  for (const row of missing) {
+    const observed = latest.get(row.id as string);
+    if (!observed) continue;
+    const current = row.last_synced_at as string | null;
+    if (current && Date.parse(current) <= Date.parse(observed)) continue;
+    const { error: updateError } = await supabase
+      .from("accounts")
+      .update({ last_synced_at: observed })
+      .eq("id", row.id)
+      .eq("user_id", userId);
+    if (updateError) throw updateError;
+  }
+}
+
 async function upsertPlaidAccounts(
   supabase: SupabaseClient,
   userId: string,
@@ -358,7 +562,7 @@ async function upsertPlaidAccounts(
   const { data: existingRows, error: existingError } = await supabase
     .from("accounts")
     .select(
-      "id, plaid_account_id, plaid_item_id, mask, type, institution_name, official_name, created_at",
+      "id, plaid_account_id, plaid_item_id, mask, type, institution_name, official_name, last_synced_at, created_at",
     )
     .eq("user_id", userId)
     .eq("source", "plaid")

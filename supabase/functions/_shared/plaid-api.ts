@@ -29,8 +29,14 @@ export async function plaidRequest<T>(
   } & T;
   if (!response.ok) {
     throw new Error(
-      payload.error_message || payload.error_code || "Plaid error",
+      [payload.error_code, payload.error_message].filter(Boolean).join(": ") ||
+        "Plaid error",
     );
   }
   return payload;
+}
+
+export function isPlaidErrorCode(error: unknown, code: string): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(code);
 }

@@ -34,6 +34,10 @@ import {
 import { suggestedBenefitName } from "@/lib/benefit-match";
 import { transactionBenefitName } from "@/lib/benefits";
 import { formatMoney, formatSignedMoney } from "@/lib/money";
+import {
+  accountLastObservedAt,
+  droppedPlaidAccounts,
+} from "@/lib/plaid/stale";
 import { useFinance } from "@/lib/store";
 import { transactionsHref } from "@/lib/transactions-href";
 import type { Transaction } from "@/lib/types";
@@ -99,6 +103,10 @@ export default function OverviewPage() {
         account,
         balance: accountBalance(account, state.transactions),
       })),
+    [state],
+  );
+  const droppedIds = useMemo(
+    () => new Set(droppedPlaidAccounts(state).map((account) => account.id)),
     [state],
   );
   const flowTotal = totals.income + totals.expenses;
@@ -301,7 +309,12 @@ export default function OverviewPage() {
           </div>
           <ul className="space-y-3">
             {accounts.map(({ account, balance }) => {
-              const relative = formatRelativeTimestamp(account.lastSyncedAt);
+              const dropped = droppedIds.has(account.id);
+              const relative = formatRelativeTimestamp(
+                dropped
+                  ? accountLastObservedAt(account, state.accountBalances)
+                  : account.lastSyncedAt,
+              );
               return (
                 <li key={account.id}>
                   <Link
@@ -310,12 +323,20 @@ export default function OverviewPage() {
                   >
                     <div>
                       <p className="text-sm font-medium">{account.name}</p>
-                      <p className="text-xs text-muted capitalize">
+                      <p
+                        className={`text-xs capitalize ${
+                          dropped ? "text-expense" : "text-muted"
+                        }`}
+                      >
                         {account.type}
                         {account.source === "plaid"
-                          ? relative
-                            ? ` · synced ${relative}`
-                            : " · not synced yet"
+                          ? dropped
+                            ? relative
+                              ? ` · not updating · last data ${relative}`
+                              : " · not updating"
+                            : relative
+                              ? ` · synced ${relative}`
+                              : " · not synced yet"
                           : ""}
                       </p>
                     </div>

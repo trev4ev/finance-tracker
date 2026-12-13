@@ -20,12 +20,14 @@ export function PlaidLinkButton({
   onLinked,
   plaidItemId,
   label,
+  className,
 }: {
   disabled?: boolean;
   onLinked: () => Promise<void> | void;
   /** When set, opens Plaid Link in update mode to add/change accounts on this bank. */
   plaidItemId?: string;
   label?: string;
+  className?: string;
 }) {
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<"link" | "update">("link");
@@ -42,11 +44,12 @@ export function PlaidLinkButton({
         .filter((id): id is string => Boolean(id));
       try {
         if (mode === "update" && activeItemId) {
-          // Update mode keeps the same Item/access token; sync whatever accounts
-          // are now shared on the Item (including newly selected ones).
+          // Update mode keeps the same Item/access token; replay history so a
+          // re-selected card (Amex often drops one) can catch up.
           await invokeFunction("plaid", {
             action: "sync",
             plaid_item_id: activeItemId,
+            replay: true,
           });
         } else {
           if (!publicToken) {
@@ -135,7 +138,10 @@ export function PlaidLinkButton({
         type="button"
         disabled={disabled || busy}
         onClick={() => void start()}
-        className="inline-flex h-11 shrink-0 items-center gap-2 rounded-2xl border border-border px-4 text-sm active:bg-surface-2 disabled:opacity-50"
+        className={
+          className ??
+          "inline-flex h-11 shrink-0 items-center gap-2 rounded-2xl border border-border px-4 text-sm active:bg-surface-2 disabled:opacity-50"
+        }
       >
         {isUpdate ? <Plus size={16} /> : <Landmark size={16} />}
         {buttonLabel}
