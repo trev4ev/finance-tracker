@@ -20,10 +20,7 @@ import {
   type HistoryRange,
 } from "@/lib/finance";
 import { formatRelativeTimestamp } from "@/lib/dates";
-import {
-  accountLastObservedAt,
-  droppedPlaidAccounts,
-} from "@/lib/plaid/stale";
+import { droppedPlaidAccounts } from "@/lib/plaid/stale";
 import { useFinance } from "@/lib/store";
 import { transactionsHref } from "@/lib/transactions-href";
 
@@ -139,9 +136,10 @@ export default function AccountsPage() {
               : `${droppedAccounts.length} linked cards are not updating`}
           </p>
           <p className="mt-1 text-muted">
-            The bank connection is still syncing, but{" "}
-            {droppedAccounts.length === 1 ? "this card" : "these cards"} dropped
-            off it. Reconnect and re-select{" "}
+            The bank connection is still syncing, but Plaid did not return{" "}
+            {droppedAccounts.length === 1 ? "this card" : "these cards"} on the
+            last account list. That is not about missing charges — reconnect
+            and re-select{" "}
             {droppedAccounts.length === 1 ? "it" : "them"} so missed
             transactions can catch up.
           </p>
@@ -203,13 +201,7 @@ export default function AccountsPage() {
         {state.accounts.map((account) => {
           const balance = accountBalance(account, state.transactions);
           const dropped = droppedIds.has(account.id);
-          const observed = accountLastObservedAt(
-            account,
-            state.accountBalances,
-          );
-          const relative = formatRelativeTimestamp(
-            dropped ? observed : account.lastSyncedAt,
-          );
+          const relative = formatRelativeTimestamp(account.lastSyncedAt);
           const syncedLabel =
             account.source === "plaid"
               ? syncing

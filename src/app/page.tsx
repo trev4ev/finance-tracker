@@ -34,10 +34,7 @@ import {
 import { suggestedBenefitName } from "@/lib/benefit-match";
 import { transactionBenefitName } from "@/lib/benefits";
 import { formatMoney, formatSignedMoney } from "@/lib/money";
-import {
-  accountLastObservedAt,
-  droppedPlaidAccounts,
-} from "@/lib/plaid/stale";
+import { droppedPlaidAccounts } from "@/lib/plaid/stale";
 import { useFinance } from "@/lib/store";
 import { transactionsHref } from "@/lib/transactions-href";
 import type { Transaction } from "@/lib/types";
@@ -310,11 +307,7 @@ export default function OverviewPage() {
           <ul className="space-y-3">
             {accounts.map(({ account, balance }) => {
               const dropped = droppedIds.has(account.id);
-              const relative = formatRelativeTimestamp(
-                dropped
-                  ? accountLastObservedAt(account, state.accountBalances)
-                  : account.lastSyncedAt,
-              );
+              const relative = formatRelativeTimestamp(account.lastSyncedAt);
               return (
                 <li key={account.id}>
                   <Link

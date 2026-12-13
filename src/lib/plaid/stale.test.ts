@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { normalizeAccount, normalizeState } from "../normalize";
 import type { Account, AccountBalance, PlaidItem } from "../types";
 import {
-  accountLastObservedAt,
   droppedPlaidAccounts,
   isPlaidAccountDropped,
   plaidAccountsNeedSync,
@@ -49,7 +48,8 @@ const gold = account({
   startingBalance: 0,
   source: "plaid",
   plaidItemId: "item-amex",
-  lastSyncedAt: recent,
+  lastSyncedAt: twoWeeksAgo,
+  inLastPlaidSync: false,
   currentBalance: -736.52,
 });
 
@@ -61,27 +61,41 @@ const hilton = account({
   source: "plaid",
   plaidItemId: "item-amex",
   lastSyncedAt: recent,
+  inLastPlaidSync: true,
   currentBalance: -850.69,
 });
 
 {
-  const goldObserved = accountLastObservedAt(gold, [snap("gold", twoWeeksAgo)]);
-  assert.equal(goldObserved, twoWeeksAgo);
   assert.equal(
-    isPlaidAccountDropped(gold, amexItem, goldObserved),
+    isPlaidAccountDropped(gold, amexItem),
     true,
-    "Gold stopped appearing in /accounts/get while the Item kept syncing",
+    "Gold omitted from the last /accounts/get is dropped",
   );
 }
 
 {
-  const hiltonObserved = accountLastObservedAt(hilton, [
-    snap("hilton", recent),
-  ]);
   assert.equal(
-    isPlaidAccountDropped(hilton, amexItem, hiltonObserved),
+    isPlaidAccountDropped(hilton, amexItem),
     false,
-    "sibling Amex card still updating is not dropped",
+    "sibling Amex card still returned by Plaid is not dropped",
+  );
+}
+
+{
+  const quiet = account({
+    id: "freedom",
+    name: "Chase Freedom",
+    type: "credit",
+    startingBalance: 0,
+    source: "plaid",
+    plaidItemId: "item-amex",
+    lastSyncedAt: twoWeeksAgo,
+    inLastPlaidSync: true,
+  });
+  assert.equal(
+    isPlaidAccountDropped(quiet, amexItem),
+    false,
+    "a quiet card still returned by /accounts/get is connected",
   );
 }
 
@@ -127,7 +141,7 @@ const hilton = account({
     type: "cash",
     startingBalance: 20,
   });
-  assert.equal(isPlaidAccountDropped(manual, undefined, null), false);
+  assert.equal(isPlaidAccountDropped(manual, undefined), false);
 }
 
 {

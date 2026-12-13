@@ -38,6 +38,32 @@ async function sleep(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** PostgREST caps a single response at 1000 rows; page so history is not truncated. */
+export const CLOUD_PAGE_SIZE = 1000;
+
+type QueryError = { code?: string; message?: string };
+
+export async function fetchAllForUser(
+  supabase: SupabaseClient,
+  table: string,
+  userId: string,
+  columns = "*",
+): Promise<{ data: Record<string, unknown>[]; error: QueryError | null }> {
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += CLOUD_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from(table)
+      .select(columns)
+      .eq("user_id", userId)
+      .order("id", { ascending: true })
+      .range(from, from + CLOUD_PAGE_SIZE - 1);
+    if (error) return { data: [], error };
+    const batch = (data ?? []) as unknown as Record<string, unknown>[];
+    rows.push(...batch);
+    if (batch.length < CLOUD_PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 export async function loadFinanceState(
   supabase: SupabaseClient,
   userId: string,
@@ -55,21 +81,19 @@ export async function loadFinanceState(
       accountBalances,
       categoryRules,
     ] = await Promise.all([
-      supabase.from("accounts").select("*").eq("user_id", userId),
-      supabase.from("categories").select("*").eq("user_id", userId),
-      supabase.from("transactions").select("*").eq("user_id", userId),
-      supabase.from("card_benefits").select("*").eq("user_id", userId),
-      supabase.from("benefit_redemptions").select("*").eq("user_id", userId),
-      supabase
-        .from("plaid_items")
-        .select("id, institution_name, status, last_synced_at")
-        .eq("user_id", userId),
-      supabase
-        .from("account_balances")
-        .select("*")
-        .eq("user_id", userId)
-        .order("as_of", { ascending: true }),
-      supabase.from("category_rules").select("*").eq("user_id", userId),
+      fetchAllForUser(supabase, "accounts", userId),
+      fetchAllForUser(supabase, "categories", userId),
+      fetchAllForUser(supabase, "transactions", userId),
+      fetchAllForUser(supabase, "card_benefits", userId),
+      fetchAllForUser(supabase, "benefit_redemptions", userId),
+      fetchAllForUser(
+        supabase,
+        "plaid_items",
+        userId,
+        "id, institution_name, status, last_synced_at",
+      ),
+      fetchAllForUser(supabase, "account_balances", userId),
+      fetchAllForUser(supabase, "category_rules", userId),
     ]);
 
     const error =
@@ -184,6 +208,7 @@ export function accountToRow(account: Account, userId: string) {
     institution_name: account.institutionName,
     mask: account.mask,
     last_synced_at: account.lastSyncedAt,
+    in_last_plaid_sync: account.inLastPlaidSync,
   };
 }
 
@@ -287,6 +312,7 @@ function accountFromRow(row: Record<string, unknown>): Account {
     institutionName: (row.institution_name as string | null) ?? null,
     mask: (row.mask as string | null) ?? null,
     lastSyncedAt: (row.last_synced_at as string | null) ?? null,
+    inLastPlaidSync: row.in_last_plaid_sync !== false,
   };
 }
 

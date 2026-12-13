@@ -41,6 +41,8 @@ export interface Account {
   institutionName: string | null;
   mask: string | null;
   lastSyncedAt: string | null;
+  /** False when the last `/accounts/get` for this Item omitted the card. */
+  inLastPlaidSync: boolean;
 }
 
 export interface Category {
